@@ -1,72 +1,74 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Lumina's Drift: Realms</title>
     <link rel="manifest" href="manifest.json">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-    <title>Lumina's Drift: Shadows & Stars</title>
     <style>
         body, html {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            background-color: #050510;
-            touch-action: none;
-        }
-        canvas { display: block; }
-        #ui {
-            position: absolute;
-            top: 20px;
-            left: 20px;
-            color: white;
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; background-color: #000; touch-action: none;
             font-family: 'Courier New', Courier, monospace;
-            pointer-events: none;
         }
+        canvas { display: block; image-rendering: pixelated; } /* Forces sharp pixel look */
+        #ui {
+            position: absolute; top: 20px; left: 20px; color: white;
+            text-shadow: 2px 2px 0px #000; pointer-events: none;
+        }
+        #biomeName { font-size: 24px; font-weight: bold; margin-bottom: 5px; }
     </style>
 </head>
 <body>
 
     <div id="ui">
-        SCORE: <span id="scoreVal">0</span><br>
-        <span style="font-size: 12px; opacity: 0.6">Avoid the Red Shadows</span>
+        <div id="biomeName">NATURE RUINS</div>
+        SCORE: <span id="scoreVal">0</span>
     </div>
     <canvas id="gameCanvas"></canvas>
 
 <script>
-/**
- * LUMINA'S DRIFT v2
- * Added: Enemies, Starfield, Scoring, Death Particles
- */
-
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 const scoreEl = document.getElementById('scoreVal');
+const biomeEl = document.getElementById('biomeName');
 
-// --- GAME STATE ---
-let width, height;
-let frames = 0;
-let score = 0;
-let gameSpeed = 2;
-let particles = [];
-let stars = [];
-let platforms = [];
-let enemies = [];
+// --- GAME STATE & BIOMES ---
+let width, height, frames = 0, score = 0;
+let particles = [], platforms = [], enemies = [], backgroundElements = [];
 let keys = { right: false, left: false, up: false };
 
-// --- CONFIG ---
-const GRAVITY = 0.6;
-const FRICTION = 0.85;
-const JUMP_FORCE = -12;
-const DOUBLE_JUMP_FORCE = -10;
+// The 3 Biomes based on your reference images
+const BIOMES = [
+    {   // Image 1: Earthy Nature
+        name: "MOSSY RUINS",
+        bg: '#3b1725', platBody: '#2d1b2e', platTop: '#d9a066', 
+        hazard: '#8b2e3e', playerAura: '#ffb347'
+    },
+    {   // Image 2: Toxic Industrial
+        name: "TOXIC SEWERS",
+        bg: '#2a2b4a', platBody: '#3f3f74', platTop: '#68689b', 
+        hazard: '#8ab060', playerAura: '#a8ff60' // Green toxic fluid
+    },
+    {   // Image 3: Aquatic Ruins
+        name: "DEEP AQUEDUCTS",
+        bg: '#0f1d3a', platBody: '#174a7a', platTop: '#5ce5e5', 
+        hazard: '#0a4b7a', playerAura: '#00ffff'
+    }
+];
+let currentBiome = BIOMES[0];
 
-// --- RESIZE & INIT ---
+// --- CONFIG ---
+const GRAVITY = 0.5, FRICTION = 0.8, MOVE_SPEED = 1.5;
+const JUMP_FORCE = -10, DOUBLE_JUMP_FORCE = -8;
+
+// --- RESIZE ---
 function resize() {
     width = canvas.width = window.innerWidth;
     height = canvas.height = window.innerHeight;
+    ctx.imageSmoothingEnabled = false; // Keep it pixelated
 }
 window.addEventListener('resize', resize);
 resize();
@@ -75,7 +77,7 @@ resize();
 window.addEventListener('keydown', (e) => {
     if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
-    if (e.code === 'Space' || e.code === 'ArrowUp') {
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
         if (!keys.up) player.jump();
         keys.up = true;
     }
@@ -83,273 +85,221 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => {
     if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
-    if (e.code === 'Space' || e.code === 'ArrowUp') keys.up = false;
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') keys.up = false;
 });
 window.addEventListener('touchstart', (e) => {
-    const t = e.touches[0];
-    if (t.clientX > width/2) keys.right = true; else keys.left = true;
+    if (e.touches[0].clientX > width/2) keys.right = true; else keys.left = true;
     if (e.touches.length > 1) player.jump();
 });
 window.addEventListener('touchend', () => { keys.right = false; keys.left = false; });
 
 // --- CLASSES ---
 
-class Star {
+// Background Parallax Columns (From Image 3)
+class BgColumn {
     constructor() {
         this.x = Math.random() * width;
-        this.y = Math.random() * height;
-        this.size = Math.random() * 2;
-        this.speed = Math.random() * 0.5 + 0.1;
-        this.blink = Math.random() * 0.1;
+        this.w = Math.random() * 40 + 20;
+        this.speed = Math.random() * 0.2 + 0.1; // Parallax speed
     }
     update() {
-        this.y += this.speed; // Parallax effect (stars fall slowly)
-        if (this.y > height) { this.y = 0; this.x = Math.random() * width; }
+        this.x -= this.speed;
+        if (this.x + this.w < 0) this.x = width;
     }
     draw(ctx) {
-        ctx.fillStyle = `rgba(255, 255, 255, ${Math.random() * 0.5 + 0.2})`;
-        ctx.fillRect(this.x, this.y, this.size, this.size);
+        ctx.fillStyle = currentBiome.platBody;
+        ctx.globalAlpha = 0.3; // Push to background
+        ctx.fillRect(this.x, 0, this.w, height);
+        ctx.globalAlpha = 1.0;
     }
 }
 
 class Particle {
     constructor(x, y, color, speed) {
-        this.x = x; this.y = y;
-        this.color = color;
+        this.x = x; this.y = y; this.color = color;
         this.vx = (Math.random() - 0.5) * speed;
         this.vy = (Math.random() - 0.5) * speed;
         this.life = 1.0;
-        this.decay = Math.random() * 0.03 + 0.02;
+        this.decay = Math.random() * 0.05 + 0.02;
+        this.size = Math.floor(Math.random() * 4) + 2; // Blocky particles
     }
     update() {
         this.x += this.vx; this.y += this.vy;
         this.life -= this.decay;
     }
     draw(ctx) {
+        ctx.fillStyle = this.color;
         ctx.globalAlpha = this.life;
-        ctx.fillStyle = this.color;
-        ctx.beginPath(); 
-        ctx.arc(this.x, this.y, 2, 0, Math.PI*2); 
-        ctx.fill();
+        ctx.fillRect(this.x, this.y, this.size, this.size);
         ctx.globalAlpha = 1.0;
-    }
-}
-
-class Enemy {
-    constructor(x, y, w, range) {
-        this.startX = x;
-        this.x = x;
-        this.y = y - 15; // Sit on top of platform
-        this.w = 20;
-        this.h = 20;
-        this.range = range || 100; // How far they patrol
-        this.speed = 2;
-        this.dir = 1;
-        this.color = '#ff0044'; // Danger Red
-    }
-    
-    update() {
-        this.x += this.speed * this.dir;
-        // Patrol Logic
-        if (this.x > this.startX + this.range || this.x < this.startX) {
-            this.dir *= -1;
-        }
-        
-        // Player Collision (Simple box check)
-        if (player.x + 10 > this.x && player.x - 10 < this.x + this.w &&
-            player.y + 10 > this.y && player.y - 10 < this.y + this.h) {
-                player.die();
-        }
-    }
-
-    draw(ctx) {
-        // Draw jagged "Shadow" shape
-        ctx.fillStyle = this.color;
-        ctx.shadowBlur = 15;
-        ctx.shadowColor = '#ff0000';
-        
-        ctx.beginPath();
-        ctx.moveTo(this.x, this.y + this.h);
-        ctx.lineTo(this.x + this.w/2, this.y); // Spike top
-        ctx.lineTo(this.x + this.w, this.y + this.h);
-        ctx.fill();
-        
-        ctx.shadowBlur = 0;
     }
 }
 
 class Platform {
     constructor(x, y, w) {
-        this.x = x; this.y = y; this.w = w; this.h = 15;
+        this.x = x; this.y = y; this.w = w; this.h = 40;
+        // Generate a static "jagged crust" array for pixel-art grass/metal look
+        this.crust = [];
+        for(let i=0; i<this.w; i+=8) {
+            this.crust.push(Math.floor(Math.random() * 6) + 4); 
+        }
+    }
+    update() {
+        // Slowly pan platforms left to create continuous runner feel
+        this.x -= 1;
+        if(this.x + this.w < 0) {
+            this.x = width + Math.random() * 100;
+            this.y = height - 150 - Math.random() * 200;
+        }
     }
     draw(ctx) {
-        ctx.fillStyle = '#0a1a2a';
+        // Draw Main Body
+        ctx.fillStyle = currentBiome.platBody;
         ctx.fillRect(this.x, this.y, this.w, this.h);
-        // Neon top
-        ctx.shadowBlur = 10; ctx.shadowColor = '#00ffff';
-        ctx.fillStyle = '#7df9ff';
-        ctx.fillRect(this.x, this.y, this.w, 3);
-        ctx.shadowBlur = 0;
+        
+        // Draw Pixel Crust (Grass/Metal Top)
+        ctx.fillStyle = currentBiome.platTop;
+        for(let i=0; i<this.crust.length; i++) {
+            ctx.fillRect(this.x + (i*8), this.y, 8, this.crust[i]);
+        }
     }
 }
 
 class Player {
-    constructor() {
-        this.reset();
-    }
-    
+    constructor() { this.reset(); }
     reset() {
-        this.x = width / 2;
-        this.y = height / 2;
+        this.x = width / 2; this.y = height / 4;
         this.vx = 0; this.vy = 0;
-        this.radius = 8;
-        this.jumps = 0;
-        this.dead = false;
+        this.size = 16; this.jumps = 0; this.dead = false;
     }
-
     die() {
         if(this.dead) return;
         this.dead = true;
-        // Death Explosion
-        for(let i=0; i<30; i++) particles.push(new Particle(this.x, this.y, '#ff0044', 10));
+        for(let i=0; i<40; i++) particles.push(new Particle(this.x, this.y, currentBiome.playerAura, 8));
         
-        // Reset after delay
         setTimeout(() => {
-            this.reset();
-            score = 0;
-            scoreEl.innerText = score;
-            generateLevel(); // New level on death
+            this.reset(); score = 0; scoreEl.innerText = score;
+            changeBiome(); // Swap to a random biome on death
         }, 1000);
     }
-
     jump() {
         if (this.jumps < 2 && !this.dead) {
             this.vy = this.jumps === 0 ? JUMP_FORCE : DOUBLE_JUMP_FORCE;
             this.jumps++;
-            // Jump particles
-            for(let i=0; i<5; i++) particles.push(new Particle(this.x, this.y, '#fff', 3));
+            for(let i=0; i<8; i++) particles.push(new Particle(this.x, this.y, '#fff', 4));
         }
     }
-
     update() {
         if(this.dead) return;
 
-        // Move
-        if (keys.right) this.vx += 0.8;
-        if (keys.left) this.vx -= 0.8;
+        if (keys.right) this.vx += MOVE_SPEED;
+        if (keys.left) this.vx -= MOVE_SPEED;
         this.vx *= FRICTION;
         this.vy += GRAVITY;
         this.x += this.vx; this.y += this.vy;
 
-        // Screen wrap
         if(this.x < 0) this.x = width;
         if(this.x > width) this.x = 0;
 
-        // Trail
+        // Blocky trail
         if(Math.abs(this.vx) > 1 || Math.abs(this.vy) > 1) {
-            particles.push(new Particle(this.x, this.y, '#00ffff', 1));
+            particles.push(new Particle(this.x + 4, this.y + 4, currentBiome.playerAura, 2));
         }
 
-        // Platform Collisions
         let onGround = false;
         platforms.forEach(p => {
-            if (this.vy > 0 && 
-                this.y + 8 >= p.y && 
-                this.y + 8 <= p.y + p.h + this.vy &&
-                this.x > p.x && this.x < p.x + p.w) {
-                    this.y = p.y - 8;
-                    this.vy = 0;
-                    this.jumps = 0;
-                    onGround = true;
+            if (this.vy > 0 && this.y + this.size >= p.y && this.y + this.size <= p.y + p.h + this.vy &&
+                this.x + this.size > p.x && this.x < p.x + p.w) {
+                    this.y = p.y - this.size;
+                    this.vy = 0; this.jumps = 0;
+                    // Move player with platform
+                    this.x -= 1; 
             }
         });
 
-        // Floor Death
-        if (this.y > height) this.die();
+        // The Hazard Floor (Toxic Sludge/Water) Death
+        if (this.y + this.size > height - 40) this.die();
     }
-
     draw(ctx) {
         if (this.dead) return;
-        ctx.shadowBlur = 20; ctx.shadowColor = '#00ffff';
-        ctx.fillStyle = '#fff';
-        ctx.beginPath(); ctx.arc(this.x, this.y, this.radius, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#fff'; // White core
+        ctx.shadowBlur = 15; ctx.shadowColor = currentBiome.playerAura;
+        ctx.fillRect(this.x, this.y, this.size, this.size);
         ctx.shadowBlur = 0;
     }
 }
 
 // --- LEVEL GEN ---
-function generateLevel() {
-    platforms = [];
-    enemies = [];
-    
+function changeBiome() {
+    currentBiome = BIOMES[Math.floor(Math.random() * BIOMES.length)];
+    biomeEl.innerText = currentBiome.name;
+    biomeEl.style.color = currentBiome.platTop;
+}
+
+function initLevel() {
+    platforms = []; backgroundElements = [];
     // Start platform
-    platforms.push(new Platform(width/2 - 100, height/2 + 100, 200));
+    platforms.push(new Platform(width/2 - 50, height/2 + 50, 200));
+    
+    // Parallax Columns
+    for(let i=0; i<5; i++) backgroundElements.push(new BgColumn());
 
-    // Random platforms & Enemies
-    for(let i=0; i<7; i++) {
+    for(let i=0; i<8; i++) {
         let w = Math.random() * 150 + 80;
-        let x = Math.random() * (width - w);
-        let y = Math.random() * (height - 100);
-        
+        let x = Math.random() * width;
+        let y = height - 150 - (Math.random() * 300);
         platforms.push(new Platform(x, y, w));
-
-        // 30% Chance to spawn an enemy on this platform
-        if (Math.random() > 0.7) {
-            enemies.push(new Enemy(x, y, w, w - 20));
-        }
     }
 }
 
 // --- MAIN LOOP ---
 const player = new Player();
-for(let i=0; i<50; i++) stars.push(new Star()); // Create starfield
-generateLevel();
+initLevel();
+changeBiome(); // Set initial
 
 function animate() {
-    ctx.fillStyle = '#050510';
+    // Background fill
+    ctx.fillStyle = currentBiome.bg;
     ctx.fillRect(0, 0, width, height);
 
-    // Draw Background Stars
-    stars.forEach(s => { s.update(); s.draw(ctx); });
+    // Parallax Background elements
+    backgroundElements.forEach(bg => { bg.update(); bg.draw(ctx); });
 
     // Draw Platforms
-    platforms.forEach(p => p.draw(ctx));
+    platforms.forEach(p => { p.update(); p.draw(ctx); });
 
-    // Update & Draw Enemies
-    enemies.forEach(e => { e.update(); e.draw(ctx); });
+    // Draw Hazard Floor (Acid/Water) with a wavy animation
+    ctx.fillStyle = currentBiome.hazard;
+    let waveOffset = Math.sin(frames * 0.05) * 10;
+    ctx.fillRect(0, height - 40 + waveOffset, width, 50);
 
-    // Update & Draw Particles (Composite Lighter for Neon Effect)
-    ctx.globalCompositeOperation = 'lighter';
+    // Particles
     for (let i = particles.length - 1; i >= 0; i--) {
-        particles[i].update();
-        particles[i].draw(ctx);
+        particles[i].update(); particles[i].draw(ctx);
         if (particles[i].life <= 0) particles.splice(i, 1);
     }
-    ctx.globalCompositeOperation = 'source-over';
 
     // Player
-    player.update();
-    player.draw(ctx);
+    player.update(); player.draw(ctx);
 
     frames++;
     if(frames % 60 === 0 && !player.dead) {
-        score++;
-        scoreEl.innerText = score;
+        score++; scoreEl.innerText = score;
+        // Shift biomes every 30 seconds
+        if(score % 30 === 0) changeBiome();
     }
 
     requestAnimationFrame(animate);
 }
 
-animate();
-
-// --- SERVICE WORKER REGISTRATION (PWA) ---
+// PWA Service Worker code remains here...
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js')
-            .then(reg => console.log('Service Worker registered for offline play.', reg))
-            .catch(err => console.error('Service Worker registration failed:', err));
+        navigator.serviceWorker.register('./sw.js').catch(err => console.error(err));
     });
 }
+
+animate();
 </script>
 </body>
 </html>
